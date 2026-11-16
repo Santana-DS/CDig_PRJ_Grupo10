@@ -39,11 +39,11 @@ ETAPA06_projetar_controle_escalonado;
 Os artefatos intermediários são gravados em `resultados/artefatos`. As demais
 saídas ficam em subpastas temáticas de `resultados`.
 
-## Material complementar reprodutível
+## Índice de evidências e reprodução
 
-Esta pasta é opcional para a avaliação. O projeto solicitado está integralmente
-apresentado em `matlab/projeto`; os arquivos abaixo apenas permitem auditar os
-ensaios e regenerar resultados do relatório.
+O [índice de evidências](resultados/README.md) relaciona diretamente os itens do
+projeto ao modelo Simulink, às simulações, aos dados experimentais, ao firmware
+e aos scripts que regeneram os resultados do relatório.
 
 `matlab/reproducao` contém:
 
