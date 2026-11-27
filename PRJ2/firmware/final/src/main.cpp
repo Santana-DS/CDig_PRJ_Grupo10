@@ -1,7 +1,8 @@
-// PRJ2 - refinamento comparativo do controle escalonado (1 hora).
-// Mantem em paralelo o controlador nominal (cooler desligado) e o
-// controlador P1D identificado com W=3211. O controlador inativo rastreia
-// o PWM aplicado, permitindo transferencia sem salto de comando.
+// PRJ2 | Firmware do ensaio refinado de 1 h, com Ts = 5,715 s.
+// No loop(): lê Y e Ta, gera R e W, seleciona o regime, calcula e satura
+// o PWM do aquecedor, atualiza as memórias e transmite os dados.
+// Pontos para a arguição: calcularCooler() (lei de controle),
+// avancarCooler() (observador e anti-windup), alinharCooler() (troca de modo).
 
 #include <Arduino.h>
 #include <math.h>
@@ -28,7 +29,8 @@ constexpr uint16_t kWEntrarCooler = 2000;
 constexpr uint16_t kWSairCooler = 1000;
 constexpr uint8_t kConfirmacoesModo = 2;
 
-// Controlador nominal: modelo P2DZ sem cooler.
+// Controlador nominal P2DZ. y0 (°C) e u0 (PWM16) definem o equilíbrio.
+// Nb pondera a referência, Ki multiplica a integral e K realimenta estados.
 constexpr double kY0Nom = 50.50282999999999;
 constexpr double kU0Nom = 9688.13559322;
 constexpr double kNbNom = 1615.01542842;
@@ -44,6 +46,8 @@ constexpr double kAd2 = 0.83799947890809312;
 constexpr double kBd1 = 0.012391015895003424;
 constexpr double kBd2 = 0.011491559879183539;
 
+// Forma preditora nominal: kANom já contém Aod - Ld*Cod.
+// A atualização recebe a medida incremental Y - y0.
 constexpr double kANom[4][4] = {
     {0.87148850627135255, -2.3349292179027987, 0.012391015895003424, 0},
     {-0.021460368525439675, 0.36223061019376079, 0.011491559879183539, 0},
@@ -67,6 +71,8 @@ constexpr double kCs2Cool = 5.41983902076955;
 constexpr double kBetaCoolSeno = 0.80;  // Ponderacao de R somente com senoide.
 constexpr double kFaseSeno = 2.940997279299572;  // Inicio continuo e descendente.
 
+// Forma preditora ventilada: kACool contém Aod. A inovação é explícita
+// em avancarCooler(), com ganho kLCool. As duas formas são equivalentes.
 constexpr double kACool[3][3] = {
     {0.758025026798745, 0.0389974309184895, 0},
     {0, 0.846686888484313, 5.41983902076955},
@@ -75,6 +81,9 @@ constexpr double kBCool[3] = {0.0389974309184895, 0, 0};
 constexpr double kLCool[3] = {59.9192070008071, -1100.25874176182,
                                -100.465858001758};
 
+// z: estados térmicos seguidos pelos dois estados do oscilador.
+// xi: integral (°C·s). q: PWM16 aplicado na amostra anterior menos u0.
+// correcaoAnterior guarda o resíduo de saturação já escalado por 1/Ki.
 struct EstadoNominal {
   double z[4];
   double xi;
@@ -84,6 +93,7 @@ struct EstadoNominal {
   double q;
 };
 
+// Mesmas memórias, com um estado térmico no modelo P1D.
 struct EstadoCooler {
   double z[3];
   double xi;
@@ -93,6 +103,7 @@ struct EstadoCooler {
   double q;
 };
 
+// Comando calculado por um ramo antes da seleção e da saturação comuns.
 struct Candidato {
   double erro;
   double xi;
@@ -123,6 +134,7 @@ void desligarAtuadores() {
 }
 
 double lerTemperatura(uint8_t pino) {
+  // A média das leituras em mV reduz a dispersão da medição.
   double somaMv = 0;
   for (uint16_t i = 0; i < kConversoesAdc; ++i) {
     somaMv += analogReadMilliVolts(pino);
@@ -132,6 +144,7 @@ double lerTemperatura(uint8_t pino) {
 }
 
 double referencia(uint16_t amostra) {
+  // Alterna 45/55 °C a cada 70 amostras, aproximadamente 400 s.
   return ((amostra / 70U) % 2U == 0U) ? 45.0 : 55.0;
 }
 
@@ -154,6 +167,7 @@ uint16_t comandoCooler(double tempoS) {
 }
 
 double pesoReferenciaCooler(double tempoS) {
+  // β só pondera o caminho proporcional de referência do ramo ventilado.
   return (tempoS >= 1800.0 && tempoS < 3000.0) ? kBetaCoolSeno : 1.0;
 }
 
@@ -166,6 +180,8 @@ void atualizarPesoReferencia(double novoBeta, double r) {
 }
 
 void atualizarModo(uint16_t w) {
+  // Limiar de entrada maior que o de saída, com confirmação consecutiva.
+  // W está em PWM12. Us, o comando do aquecedor, está em PWM16.
   const bool pedido = modoCooler ? (w > kWSairCooler) : (w >= kWEntrarCooler);
   if (pedido == modoCooler) {
     contadorModo = 0;
@@ -200,6 +216,8 @@ void alinharCooler(double y, double r, double us) {
   cooler.z[1] = 0;
   cooler.z[2] = 0;
   cooler.q = us - kU0Cool;
+  // Resolve a lei de controle em relação a xi para rastrear Us.
+  // Isso reduz o salto na transferência. A integração segue na amostra ativa.
   cooler.xi = (us - kU0Cool - kNbCool * betaCoolerAtual * (r - kY0Cool) +
       kKxCool * cooler.z[0] + kKqCool * cooler.q) / kKiCool;
   cooler.erroAnterior = r - y;
@@ -213,6 +231,9 @@ void inicializarEstados(double y, double r) {
 }
 
 Candidato calcularNominal(double r, double y) {
+  // Tustin usa a referência anterior no intervalo que acabou de transcorrer.
+  // Assim, um degrau em r[k] entra no termo Nb imediatamente e na integral
+  // através da memória, no intervalo seguinte.
   const double erro = r - y;
   const double xi = nominal.xi + kTsSobre2 *
       (nominal.erroAnterior + nominal.referenciaAnterior - y) +
@@ -226,6 +247,8 @@ Candidato calcularNominal(double r, double y) {
 }
 
 Candidato calcularCooler(double r, double y) {
+  // O erro que alimenta a memória da integral é sempre R - Y.
+  // eSeno tem unidade equivalente a PWM16 e atua no aquecedor.
   const double erro = r - y;
   const double xi = cooler.xi + kTsSobre2 *
       (cooler.erroAnterior + cooler.referenciaAnterior - y) +
@@ -247,11 +270,14 @@ void avancarNominal(const Candidato& c, double r, double y, double us) {
   nominal.xi = c.xi;
   nominal.erroAnterior = c.erro;
   nominal.referenciaAnterior = r;
+  // Retrocalcula o resíduo e guarda para o próximo Tustin.
   nominal.correcaoAnterior = (us - c.uLivre) / kKiNom;
   nominal.q = us - kU0Nom;
 }
 
 void avancarCooler(const Candidato& c, double r, double us) {
+  // z[k+1] = Aod*z[k] + Bod*q[k] + Ld*inovacao[k].
+  // Lê q antigo e o estado z completo antes de sobrescrever as memórias.
   double seguinte[3] = {};
   for (uint8_t i = 0; i < 3; ++i) {
     seguinte[i] = kBCool[i] * cooler.q + kLCool[i] * c.inovacao;
@@ -266,6 +292,7 @@ void avancarCooler(const Candidato& c, double r, double us) {
 }
 
 void encerrar(const char* motivo) {
+  // Uma mesma rotina aplica a parada aos dois atuadores e fecha o protocolo.
   coletando = false;
   desligarAtuadores();
   Serial.println(motivo);
@@ -342,6 +369,8 @@ void loop() {
   }
   if (static_cast<int32_t>(agoraMs - proximaAmostraMs) < 0) return;
 
+  // Uma execução da lei por amostra. Ta é registrada para análise;
+  // o erro de controle e a inovação usam a temperatura do processo Y.
   const double tempoS = (agoraMs - inicioMs) / 1000.0;
   const double y = lerTemperatura(kPinTp);
   const double ta = lerTemperatura(kPinTa);
@@ -379,10 +408,12 @@ void loop() {
   ledcWrite(kCanalAquecedor, static_cast<uint32_t>(us));
   ledcWrite(kCanalCooler, w);
 
+  // A ordem das colunas segue o cabeçalho de iniciar().
   Serial.printf("%.3f,%.4f,%.4f,%.4f,%u,%u,%.2f,%.4f,%.4f,%.4f,%.0f,%.4f,%.4f,%.4f,%.4f\n",
       tempoS, r, y, ta, w, modoCooler ? 1U : 0U, betaCoolerAtual,
       cn.uLivre, cc.uLivre, uLivre, us, cn.eSeno, cc.eSeno,
       cn.inovacao, cc.inovacao);
   ++indice;
+  // O próximo prazo parte do prazo anterior, evitando somar o tempo de cálculo.
   proximaAmostraMs += kTsMs;
 }
