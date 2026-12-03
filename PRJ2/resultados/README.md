@@ -1,10 +1,5 @@
 # Evidências e reprodução do PRJ2
 
-Este índice complementa o relatório de seis páginas e permite localizar e
-reproduzir cada resultado sem substituir a argumentação apresentada nele.
-
-## Correspondência com os critérios do projeto
-
 | Item | Evidência | Dados e reprodução |
 |---|---|---|
 | Modelo discreto em z | [modelo Simulink final](../simulink/Prj2CDig_discreto_PRJ2.slx), [vista expandida](../simulink/documentacao/modelo_discreto_expandido.pdf) e [seis subsistemas](../simulink/documentacao/modelo_discreto_subsistemas.pdf) | [discretização ZOH](../matlab/projeto/ETAPA03_discretizar_modelos_zoh.m) |
