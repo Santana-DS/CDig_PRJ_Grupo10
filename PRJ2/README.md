@@ -1,6 +1,6 @@
 # PRJ2 - Controle discreto com rejeição de perturbações
 
-**[Relatório](https://raw.githubusercontent.com/Santana-DS/CDig_PRJ_Grupo10/main/PRJ2/relatorio/CDig_Relatorio_Grupo10_PRJ2.pdf) · [Vídeo](https://www.youtube.com/)**
+**[Relatório](https://raw.githubusercontent.com/Santana-DS/CDig_PRJ_Grupo10/main/PRJ2/relatorio/CDig_Relatorio_Grupo10_PRJ2.pdf) · [Vídeo](https://youtu.be/uPbIqCi4S3g)**
 
 ## Modelo Simulink modular
 
